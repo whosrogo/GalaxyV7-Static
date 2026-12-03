@@ -1,0 +1,3 @@
+# Written by Galaxy-static-builder. m.json signs every file byte for byte, so git
+# must store them exactly as built: no line-ending conversion.
+* -text
