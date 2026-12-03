@@ -1,4 +1,4 @@
-const CONFIG = {"key":"BFjmjz+ZFn0JlUBBXJ4Sfy3Gcar7+bBtfUAg+4aLOq/dMH6cZ1fkG2a7MAdq0ouYnZIjbVgeDYZ1hHamJJ2TgIc=","heads":["https://raw.githubusercontent.com/whosrogo/GalaxyV7-Static/main/","https://raw.githack.com/whosrogo/GalaxyV7-Static/main/"],"bases":["https://rawcdn.githack.com/whosrogo/GalaxyV7-Static/{ref}/","https://raw.githubusercontent.com/whosrogo/GalaxyV7-Static/{ref}/"],"entry":"index.svg"};
+const CONFIG = {"key":"BFjmjz+ZFn0JlUBBXJ4Sfy3Gcar7+bBtfUAg+4aLOq/dMH6cZ1fkG2a7MAdq0ouYnZIjbVgeDYZ1hHamJJ2TgIc=","heads":["https://raw.esm.sh/gh/whosrogo/GalaxyV7-Static@main/","https://gh-proxy.com/https://raw.githubusercontent.com/whosrogo/GalaxyV7-Static/main/","https://ghfast.top/https://raw.githubusercontent.com/whosrogo/GalaxyV7-Static/main/","https://raw.githubusercontent.com/whosrogo/GalaxyV7-Static/main/","https://cdn.jsdmirror.com/gh/whosrogo/GalaxyV7-Static@main/","https://jsd.onmicrosoft.cn/gh/whosrogo/GalaxyV7-Static@main/","https://jsd.liiiu.cn/gh/whosrogo/GalaxyV7-Static@main/","https://jsdelivr.b-cdn.net/gh/whosrogo/GalaxyV7-Static@main/","https://fastly.jsdelivr.net/gh/whosrogo/GalaxyV7-Static@main/","https://testingcf.jsdelivr.net/gh/whosrogo/GalaxyV7-Static@main/","https://gcore.jsdelivr.net/gh/whosrogo/GalaxyV7-Static@main/","https://cdn.jsdelivr.net/gh/whosrogo/GalaxyV7-Static@main/","https://originfastly.jsdelivr.net/gh/whosrogo/GalaxyV7-Static@main/","https://quantil.jsdelivr.net/gh/whosrogo/GalaxyV7-Static@main/","https://cdn.githubraw.com/whosrogo/GalaxyV7-Static/main/","https://cdn.statically.io/gh/whosrogo/GalaxyV7-Static@main/","https://ghproxy.net/https://raw.githubusercontent.com/whosrogo/GalaxyV7-Static/main/","https://raw.githack.com/whosrogo/GalaxyV7-Static/main/"],"bases":["https://raw.esm.sh/gh/whosrogo/GalaxyV7-Static@{ref}/","https://gh-proxy.com/https://raw.githubusercontent.com/whosrogo/GalaxyV7-Static/{ref}/","https://ghfast.top/https://raw.githubusercontent.com/whosrogo/GalaxyV7-Static/{ref}/","https://raw.githubusercontent.com/whosrogo/GalaxyV7-Static/{ref}/","https://cdn.jsdmirror.com/gh/whosrogo/GalaxyV7-Static@{ref}/","https://jsd.onmicrosoft.cn/gh/whosrogo/GalaxyV7-Static@{ref}/","https://jsd.liiiu.cn/gh/whosrogo/GalaxyV7-Static@{ref}/","https://jsdelivr.b-cdn.net/gh/whosrogo/GalaxyV7-Static@{ref}/","https://fastly.jsdelivr.net/gh/whosrogo/GalaxyV7-Static@{ref}/","https://testingcf.jsdelivr.net/gh/whosrogo/GalaxyV7-Static@{ref}/","https://gcore.jsdelivr.net/gh/whosrogo/GalaxyV7-Static@{ref}/","https://cdn.jsdelivr.net/gh/whosrogo/GalaxyV7-Static@{ref}/","https://originfastly.jsdelivr.net/gh/whosrogo/GalaxyV7-Static@{ref}/","https://quantil.jsdelivr.net/gh/whosrogo/GalaxyV7-Static@{ref}/","https://cdn.githubraw.com/whosrogo/GalaxyV7-Static/{ref}/","https://cdn.statically.io/gh/whosrogo/GalaxyV7-Static@{ref}/","https://ghproxy.net/https://raw.githubusercontent.com/whosrogo/GalaxyV7-Static/{ref}/","https://rawcdn.githack.com/whosrogo/GalaxyV7-Static/{ref}/"],"entry":"index.svg"};
 /*
  * Galaxy single-file loader -- the service worker.
  *
@@ -148,18 +148,31 @@ async function fetchEnvelope(url) {
  * Ask every head at once and keep the newest valid manifest. The host's own
  * m.json counts too: a host with the whole build (Netlify) is then "local" and
  * its files are fetched from it first. On a tie the local copy wins.
+ *
+ * There are many heads and some are slow, so this does not wait for all of
+ * them: MANIFEST_GRACE after the first valid answer, it takes the newest so
+ * far. A newer build only a slow mirror has is picked up at the next check.
  */
-async function findNewestManifest() {
+const MANIFEST_GRACE = 2000;
+function findNewestManifest() {
 	const heads = [...CONFIG.heads.map((h) => h + 'm.json'), new URL('m.json', SCOPE).href];
-	const found = await Promise.all(
-		heads.map((u, i) =>
-			fetchEnvelope(u).then(
-				(b) => ({ ...b, local: i === heads.length - 1 }),
-				() => null
-			)
-		)
-	);
-	return found.filter(Boolean).sort((a, b) => b.m.seq - a.m.seq || b.local - a.local)[0] || null;
+	const found = [];
+	return new Promise((resolve) => {
+		let pending = heads.length;
+		let timer = null;
+		const finish = () => {
+			clearTimeout(timer);
+			resolve(found.sort((a, b) => b.m.seq - a.m.seq || b.local - a.local)[0] || null);
+		};
+		heads.forEach((u, i) =>
+			fetchEnvelope(u)
+				.then((b) => {
+					found.push({ ...b, local: i === heads.length - 1 });
+					timer ??= setTimeout(finish, MANIFEST_GRACE);
+				}, () => {})
+				.finally(() => --pending === 0 && finish())
+		);
+	});
 }
 
 /* --------------------------------------------------------------------- files */
@@ -514,12 +527,18 @@ function pathInScope(url) {
 function injectScript() {
 	// Galaxy registers servy.js itself; inside the loader that would replace
 	// this worker, so registration resolves to the worker already running.
+	// Run in a lone index.svg's frame (see loader.src.svg), it also reports the
+	// page title to that page, so Galaxy's tab cloak shows on the real tab.
 	const info = JSON.stringify({ sw: SELF_URL, seq: builds[0] ? builds[0].m.seq : 0 });
 	return (
 		'<script>window.__GALAXY_LD__=' +
 		info +
-		';(function(){var c=navigator.serviceWorker;if(!c)return;' +
-		'c.register=function(){return c.ready;};})();</script>'
+		';(function(){var c=navigator.serviceWorker;if(c)c.register=function(){return c.ready;};' +
+		'if(parent===window)return;var last;function tab(){if(document.title!==last){last=document.title;' +
+		"parent.postMessage({ld:'tab',title:last},'*');}}" +
+		"addEventListener('DOMContentLoaded',function(){tab();" +
+		'new MutationObserver(tab).observe(document.head,{subtree:true,childList:true,characterData:true});});' +
+		'})();</script>'
 	);
 }
 
