@@ -1,1 +1,0 @@
-import{d as s}from"./BQuiXF_S.js";const o=!0;function c(e){return s+e}function i(e){const n=e.indexOf("?"),r=(n<0?e:e.slice(0,n)).replace(/^\/+|\/+$/g,"")||"index";return`${s}/${r}.html${n<0?"":e.slice(n)}`}export{o as S,c as a,i as r};
