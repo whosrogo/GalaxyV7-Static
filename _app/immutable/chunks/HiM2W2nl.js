@@ -1,0 +1,1 @@
+import{d as t}from"./DqrZTDH-.js";const c=!0,n=JSON.parse('{"os":"op","books":"about"}'),a=Object.fromEntries(Object.entries(n).map(([e,s])=>[s,e]));function i(e){return t+e}function u(e){const s=e.indexOf("?"),o=(s<0?e:e.slice(0,s)).replace(/^\/+|\/+$/g,"")||"index";return`${t}/${n[o]??o}.html${s<0?"":e.slice(s)}`}export{a as P,c as S,i as a,u as r};

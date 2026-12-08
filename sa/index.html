@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Home - Classroom</title>
+<style>
+html,body{margin:0;height:100%;background:#000}
+.ld{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;
+	background:#000;color:rgba(255,255,255,.62);font:500 13px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+.ld i{box-sizing:border-box;width:30px;height:30px;border-radius:50%;border:3px solid rgba(255,255,255,.14);
+	border-top-color:rgba(255,255,255,.85);animation:ldspin .75s linear infinite}
+.ld .bar{width:220px;height:3px;border-radius:3px;background:rgba(255,255,255,.1);overflow:hidden}
+.ld .bar b{display:block;height:100%;width:0;background:rgba(255,255,255,.8);transition:width .2s}
+.ld.err i,.ld.err .bar{display:none}
+.ld a{color:rgba(255,255,255,.85)}
+.ld iframe{position:fixed;inset:0;width:100%;height:100%;border:0;visibility:hidden;background:#000}
+@keyframes ldspin{to{transform:rotate(360deg)}}
+
+</style>
+</head>
+<body>
+<div class="ld">
+<i></i>
+<p id="ld-msg">Loading...</p>
+<div class="bar"><b id="ld-bar"></b></div>
+</div>
+<script>
+/*
+ * Galaxy single-file loader -- the page.
+ *
+ * Shown only while the service worker (ld.js) is not yet serving Galaxy:
+ * on a first visit, or after the cache was cleared. It installs the worker,
+ * asks it to download the newest signed build, shows progress, and reloads.
+ * From then on the worker answers this URL with Galaxy itself.
+ *
+ * Without a working ld.js next to it (hosted alone, opened as a file, worker
+ * blocked or failing), the page runs the published copy of itself from a CDN
+ * mirror in a full-page frame instead; that copy's worker lives on the CDN.
+ *
+ *   ?reset    unregister the worker, clear its cache and start over
+ *   ?cdn      skip ld.js and run from a CDN mirror
+ *   ?ld-frame (set on the CDN copy) never fall back again from inside the frame
+ */
+(function () {
+	var CONFIG = {"sw":"ld.js","cache":"galaxy-ld-1","timeout":90000,"frames":["https://fastly.jsdelivr.net/gh/whosrogo/GalaxyV7-Static@main/index.svg","https://testingcf.jsdelivr.net/gh/whosrogo/GalaxyV7-Static@main/index.svg","https://gcore.jsdelivr.net/gh/whosrogo/GalaxyV7-Static@main/index.svg","https://cdn.jsdelivr.net/gh/whosrogo/GalaxyV7-Static@main/index.svg","https://originfastly.jsdelivr.net/gh/whosrogo/GalaxyV7-Static@main/index.svg","https://quantil.jsdelivr.net/gh/whosrogo/GalaxyV7-Static@main/index.svg","https://raw.githack.com/whosrogo/GalaxyV7-Static/main/index.svg","https://cdn.jsdmirror.com/gh/whosrogo/GalaxyV7-Static@main/index.svg","https://jsd.onmicrosoft.cn/gh/whosrogo/GalaxyV7-Static@main/index.svg","https://jsd.liiiu.cn/gh/whosrogo/GalaxyV7-Static@main/index.svg","https://jsdelivr.b-cdn.net/gh/whosrogo/GalaxyV7-Static@main/index.svg","https://cdn.statically.io/gh/whosrogo/GalaxyV7-Static@main/index.svg"]};
+	var XHTML = 'http://www.w3.org/1999/xhtml';
+	var box = document.querySelector('.ld');
+	var msg = document.getElementById('ld-msg');
+	var bar = document.getElementById('ld-bar');
+	var sw = navigator.serviceWorker;
+	var watchdog = null;
+	var has = function (name) {
+		return new RegExp('[?&]' + name + '(=[^&]*)?(&|$)').test(location.search);
+	};
+	var framed = has('ld-frame');
+	var frameQuery = framed ? 'ld-frame' : '';
+
+	function say(text) {
+		msg.textContent = text;
+	}
+	function fail(text) {
+		clearTimeout(watchdog);
+		box.setAttribute('class', 'ld err');
+		say(text);
+		var again = document.createElementNS(XHTML, 'a');
+		again.setAttribute('href', location.pathname + '?reset' + (framed ? '&' + frameQuery : ''));
+		again.textContent = 'Try again';
+		box.appendChild(again);
+	}
+
+	/* The first mirror that answers for index.svg: start the next one whenever
+	 * the current ones take over 1.5 s or one fails. */
+	function raceFrames() {
+		return new Promise(function (resolve, reject) {
+			var list = CONFIG.frames || [];
+			var next = 0;
+			var running = 0;
+			var done = false;
+			var timer = null;
+			function launch() {
+				clearTimeout(timer);
+				if (done) return;
+				if (next >= list.length) {
+					if (!running) {
+						done = true;
+						reject(new Error('none'));
+					}
+					return;
+				}
+				var url = list[next++];
+				var ctl = window.AbortController ? new AbortController() : null;
+				var kill = setTimeout(function () {
+					if (ctl) ctl.abort();
+				}, 8000);
+				running++;
+				timer = setTimeout(launch, 1500);
+				fetch(url, { cache: 'no-store', credentials: 'omit', signal: ctl ? ctl.signal : undefined })
+					.then(function (res) {
+						clearTimeout(kill);
+						if (!res.ok) throw new Error('http ' + res.status);
+						if (done) return;
+						done = true;
+						clearTimeout(timer);
+						resolve(url);
+					})
+					.catch(function () {
+						clearTimeout(kill);
+						running--;
+						if (!done) launch();
+					});
+			}
+			launch();
+		});
+	}
+
+	/* Run the CDN copy in a full-page frame, or show why if that is impossible. */
+	function fallBack(why) {
+		if (framed || !(CONFIG.frames || []).length) return fail(why);
+		clearTimeout(watchdog);
+		say('Loading Galaxy from a mirror...');
+		raceFrames().then(
+			function (url) {
+				var frame = document.createElementNS(XHTML, 'iframe');
+				frame.setAttribute(
+					'allow',
+					'fullscreen; autoplay; clipboard-read; clipboard-write; display-capture; picture-in-picture; ' +
+						'gamepad; pointer-lock; keyboard-map; microphone; camera'
+				);
+				frame.setAttribute('allowfullscreen', '');
+				frame.onload = function () {
+					frame.style.visibility = 'visible';
+				};
+				// The copy reports its tab title (Galaxy's tab cloak) so this tab can show it.
+				window.addEventListener('message', function (event) {
+					var d = event.data;
+					if (event.source === frame.contentWindow && d && d.ld === 'tab' && typeof d.title === 'string')
+						document.title = d.title;
+				});
+				frame.setAttribute('src', url + '?' + 'ld-frame' + location.hash);
+				box.appendChild(frame);
+			},
+			function () {
+				fail(why + ' No mirror could be reached either.');
+			}
+		);
+	}
+	function mb(n) {
+		return (n / 1048576).toFixed(1) + ' MB';
+	}
+	function armWatchdog() {
+		clearTimeout(watchdog);
+		watchdog = setTimeout(function () {
+			fallBack('This is taking too long. Check your connection.');
+		}, CONFIG.timeout);
+	}
+
+	if (has('reset')) {
+		say('Resetting...');
+		var back = function () {
+			location.replace(location.pathname + (framed ? '?' + frameQuery : ''));
+		};
+		Promise.resolve(sw && sw.getRegistrations())
+			.then(function (regs) {
+				return Promise.all((regs || []).map(function (r) { return r.unregister(); }));
+			})
+			.then(function () {
+				return window.caches ? caches.delete(CONFIG.cache) : null;
+			})
+			.then(back, back);
+		return;
+	}
+
+	if (has('cdn')) return fallBack('Could not load Galaxy from a mirror.');
+	if (!sw || !window.caches || !/^https?:$/.test(location.protocol)) {
+		return fallBack('This browser cannot run Galaxy from here (service workers are unavailable).');
+	}
+
+	// A worker that keeps "succeeding" without taking over would reload forever.
+	var reloads = [];
+	try {
+		reloads = JSON.parse(sessionStorage.getItem('galaxy-ld') || '[]').filter(function (t) {
+			return Date.now() - t < 30000;
+		});
+	} catch (e) {}
+
+	sw.addEventListener('message', function (event) {
+		var d = event.data || {};
+		if (d.ld === 'progress') {
+			armWatchdog();
+			say('Downloading Galaxy... ' + mb(d.bytes) + ' of ' + mb(d.total));
+			bar.style.width = Math.round((100 * d.bytes) / Math.max(d.total, 1)) + '%';
+		} else if (d.ld === 'ready') {
+			clearTimeout(watchdog);
+			if (reloads.length >= 3) return fallBack('Galaxy keeps failing to start.');
+			reloads.push(Date.now());
+			try {
+				sessionStorage.setItem('galaxy-ld', JSON.stringify(reloads));
+			} catch (e) {}
+			say('Starting...');
+			location.reload();
+		} else if (d.ld === 'failed') {
+			fallBack('Could not load Galaxy: ' + d.why);
+		}
+	});
+	sw.startMessages && sw.startMessages();
+
+	say('Installing...');
+	armWatchdog();
+	sw.register(CONFIG.sw)
+		.then(function () {
+			return sw.ready;
+		})
+		.then(
+			function (reg) {
+				say('Checking for the newest version...');
+				armWatchdog();
+				reg.active.postMessage({ ld: 'prepare' });
+			},
+			function (err) {
+				fallBack('Could not install the loader: ' + ((err && err.message) || err));
+			}
+		);
+})();
+
+</script>
+</body>
+</html>
