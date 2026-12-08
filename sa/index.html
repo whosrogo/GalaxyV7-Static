@@ -26,6 +26,22 @@ html,body{margin:0;height:100%;background:#000}
 <div class="bar"><b id="ld-bar"></b></div>
 </div>
 <script>
+/*
+ * Galaxy single-file loader -- the page.
+ *
+ * Shown only while the service worker (ld.js) is not yet serving Galaxy:
+ * on a first visit, or after the cache was cleared. It installs the worker,
+ * asks it to download the newest signed build, shows progress, and reloads.
+ * From then on the worker answers this URL with Galaxy itself.
+ *
+ * Without a working ld.js next to it (hosted alone, opened as a file, worker
+ * blocked or failing), the page runs the published copy of itself from a CDN
+ * mirror in a full-page frame instead; that copy's worker lives on the CDN.
+ *
+ *   ?reset    unregister the worker, clear its cache and start over
+ *   ?cdn      skip ld.js and run from a CDN mirror
+ *   ?ld-frame (set on the CDN copy) never fall back again from inside the frame
+ */
 (function () {
 	var CONFIG = {"sw":"ld.js","cache":"galaxy-ld-1","timeout":90000,"frames":["https://fastly.jsdelivr.net/gh/whosrogo/GalaxyV7-Static@main/index.svg","https://testingcf.jsdelivr.net/gh/whosrogo/GalaxyV7-Static@main/index.svg","https://gcore.jsdelivr.net/gh/whosrogo/GalaxyV7-Static@main/index.svg","https://cdn.jsdelivr.net/gh/whosrogo/GalaxyV7-Static@main/index.svg","https://originfastly.jsdelivr.net/gh/whosrogo/GalaxyV7-Static@main/index.svg","https://quantil.jsdelivr.net/gh/whosrogo/GalaxyV7-Static@main/index.svg","https://raw.githack.com/whosrogo/GalaxyV7-Static/main/index.svg","https://cdn.jsdmirror.com/gh/whosrogo/GalaxyV7-Static@main/index.svg","https://jsd.onmicrosoft.cn/gh/whosrogo/GalaxyV7-Static@main/index.svg","https://jsd.liiiu.cn/gh/whosrogo/GalaxyV7-Static@main/index.svg","https://jsdelivr.b-cdn.net/gh/whosrogo/GalaxyV7-Static@main/index.svg","https://cdn.statically.io/gh/whosrogo/GalaxyV7-Static@main/index.svg"]};
 	var XHTML = 'http://www.w3.org/1999/xhtml';
@@ -53,6 +69,8 @@ html,body{margin:0;height:100%;background:#000}
 		box.appendChild(again);
 	}
 
+	/* The first mirror that answers for index.svg: start the next one whenever
+	 * the current ones take over 1.5 s or one fails. */
 	function raceFrames() {
 		return new Promise(function (resolve, reject) {
 			var list = CONFIG.frames || [];
@@ -96,6 +114,7 @@ html,body{margin:0;height:100%;background:#000}
 		});
 	}
 
+	/* Run the CDN copy in a full-page frame, or show why if that is impossible. */
 	function fallBack(why) {
 		if (framed || !(CONFIG.frames || []).length) return fail(why);
 		clearTimeout(watchdog);
@@ -112,6 +131,7 @@ html,body{margin:0;height:100%;background:#000}
 				frame.onload = function () {
 					frame.style.visibility = 'visible';
 				};
+				// The copy reports its tab title (Galaxy's tab cloak) so this tab can show it.
 				window.addEventListener('message', function (event) {
 					var d = event.data;
 					if (event.source === frame.contentWindow && d && d.ld === 'tab' && typeof d.title === 'string')
@@ -156,6 +176,7 @@ html,body{margin:0;height:100%;background:#000}
 		return fallBack('This browser cannot run Galaxy from here (service workers are unavailable).');
 	}
 
+	// A worker that keeps "succeeding" without taking over would reload forever.
 	var reloads = [];
 	try {
 		reloads = JSON.parse(sessionStorage.getItem('galaxy-ld') || '[]').filter(function (t) {
