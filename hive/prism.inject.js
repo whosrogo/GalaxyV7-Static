@@ -291,7 +291,14 @@ var $cinnabarController;
 					r = !1;
 					let e = this.global.window;
 					for (; e.parent !== e; ) {
-						let r = e[i.pX];
+						// A parent on another origin (Galaxy framed by another site, e.g. the
+						// loader's CDN frame) throws on property reads: it holds no client.
+						let r;
+						try {
+							r = e[i.pX];
+						} catch {
+							r = null;
+						}
 						if (!r) {
 							e = e.parent.window;
 							continue;
